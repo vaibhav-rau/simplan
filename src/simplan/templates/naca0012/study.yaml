@@ -1,0 +1,29 @@
+# NACA 0012 angle-of-attack sweep (SA RANS, M 0.15, Re 6e6).
+# Quick-start grid: 225x65 (fast). On this grid lift is within ~1% of NASA's
+# reference at 10 deg and ~3.5% low at 15 deg, and drag is 50-80% high. For
+# drag, use the 449x129 grid (examples/naca0012_tmr in the simplan repo).
+name: naca0012-aoa-sweep
+template: case
+solver:
+  kind: su2
+  executable: SU2_CFD          # or a full path, or set SIMPLAN_SU2_CFD
+  config: case.cfg
+  threads: 2
+  timeout_minutes: 20
+mesh:
+  file: grids/n0012_225-65.su2
+parameters:
+  aoa: {range: [0, 15], step: 5}
+design: full_factorial
+outputs:
+  - {name: CL, column: CL}
+  - {name: CD, column: CD}
+  - {name: CMz, column: CMz}
+  - {name: iters, column: Inner_Iter}
+  - {name: rms_rho, column: "rms[Rho]"}
+  - {name: CD_drift, column: CD, at: drift, window: 500}   # relative change over last 500 iterations
+checks:
+  - {output: CD_drift, max: 0.01}   # fail the case if drag is still moving by more than 1%
+backend:
+  kind: local
+  concurrency: 2

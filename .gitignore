@@ -1,0 +1,12 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+# simplan working files inside study folders
+.simplan/
+runs/
+results.csv
+results.parquet
+# grids fetched on demand
+examples/naca0012_tmr/grids/

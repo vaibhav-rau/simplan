@@ -1,0 +1,29 @@
+# Validation: NACA 0012 SA RANS vs the NASA Turbulence Modeling Resource (TMR).
+# Two grids from the TMR family (225x65 and 449x129, fetched by `python fetch_grid.py`)
+# so drag can be grid-extrapolated (see compare.py). The grid is a parameter that
+# picks the mesh file.
+# 4000 iterations per case: ~1.5 min (225x65) / ~6 min (449x129) on 4 threads.
+name: naca0012-tmr-validation
+template: case
+solver:
+  kind: su2
+  executable: SU2_CFD
+  config: case.cfg
+  threads: 4
+  timeout_minutes: 30
+mesh:
+  file: "grids/n0012_{{ grid }}.su2"
+parameters:
+  grid: ["225-65", "449-129"]
+  aoa: [0, 10, 15]
+outputs:
+  - {name: CL, column: CL}
+  - {name: CD, column: CD}
+  - {name: iters, column: Inner_Iter}
+  - {name: rms_rho, column: "rms[Rho]"}
+  - {name: CD_drift, column: CD, at: drift, window: 500}
+checks:
+  - {output: CD_drift, max: 0.005}   # drag must have stopped moving (<0.5% over 500 iterations)
+backend:
+  kind: local
+  concurrency: 1

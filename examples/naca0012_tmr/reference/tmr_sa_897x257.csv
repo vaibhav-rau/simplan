@@ -1,0 +1,11 @@
+# NASA Turbulence Modeling Resource, 2D NACA 0012 validation case, SA model, 897x257 grid
+# (GGNS row: grid-adaptive). Source: https://turbmodels.larc.nasa.gov/naca0012_val_sa.html
+# (mirror: https://tmbwg.github.io/turbmodels/naca0012_val_sa.html). CL at alpha=0 is "approx 0".
+code,CL_0,CL_10,CL_15,CD_0,CD_10,CD_15
+CFL3D,0,1.0909,1.5461,0.00819,0.01231,0.02124
+FUN3D,0,1.0983,1.5547,0.00812,0.01242,0.02159
+NTS,0,1.0891,1.5461,0.00813,0.01243,0.02105
+JOE,0,1.0918,1.5490,0.00812,0.01245,0.02148
+SUMB,0,1.0904,1.5446,0.00813,0.01233,0.02141
+TURNS,0,1.1000,1.5642,0.00830,0.01230,0.02140
+GGNS,0,1.0941,1.5576,0.00817,0.01225,0.02073
