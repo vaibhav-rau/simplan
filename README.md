@@ -6,7 +6,7 @@ which cases are new, changed, failed or already done, and why, before you spend 
 `simplan apply` runs them in parallel, records every case in a versioned state file, writes one
 results table, and picks up where it stopped after a crash.
 
-v0 scope: **SU2 only, local machine only.** SLURM is next. OpenFOAM and an OpenMDAO bridge come after that.
+Scope: **SU2 only**, on your own machine or on a **SLURM cluster** (tested against a mock SLURM only so far; see below). OpenFOAM and an OpenMDAO bridge come next.
 
 ```
 $ simplan plan
@@ -20,6 +20,38 @@ Study: naca0012-aoa-sweep  (4 cases, design full_factorial)
 Plan: 1 to create, 1 to rerun, 0 to retry, 0 to resume, 2 unchanged.
 Estimate: ~20 s wall at concurrency 2 (median 9 s per case from 4 earlier runs; ~0.01 core-hours).
 ```
+
+## Why simplan
+
+**Because "the solver exited cleanly" is not the same as "the answer is converged", and a pile of
+shell scripts can't tell the difference.**
+
+While validating simplan's own NACA 0012 example against NASA's reference data, the first case setup used a
+common stopping rule: stop when the density residual drops below 1e-9. At 0° angle of attack SU2 hit that at
+**iteration 147, exited with "Exit Success", and reported a drag coefficient 21% above its converged value.**
+Across the sweep, drag came out 18–23% high. Nothing in the logs looked wrong. A sweep script would have
+written those numbers straight into a results table, and they would have gone into a report.
+
+simplan catches this with a **drift check**. You declare an output as how much a quantity still moved over
+its last N iterations, and put a limit on it:
+
+```yaml
+outputs:
+  - {name: CD, column: CD}                                  # final value from SU2's history file
+  - {name: CD_drift, column: CD, at: drift, window: 500}    # |CD_end - CD_500_iters_earlier| / |CD_end|
+checks:
+  - {output: CD_drift, max: 0.005}   # fail the case if drag still moved > 0.5% over the last 500 iterations
+```
+
+A case that stops early with drag still drifting is marked **failed**, not succeeded. It is kept out of the
+"done" set, shown as `retry` in the next `simplan plan`, and flagged in `results.csv`. In the NACA example it
+turned a silent 21% error into a red line. The full story, with numbers, is in [VALIDATION.md](VALIDATION.md).
+
+The rest is the bookkeeping that sweeps usually get wrong:
+
+- `plan` shows exactly which cases will run and why (new point, changed config, changed mesh, a different solver build, failed last time) before you spend compute.
+- Each case is fingerprinted by everything that affects its answer, so editing one value reruns only the cases it touches.
+- Crashes, Ctrl-C, killed login sessions and cluster job failures all resume without redoing finished work.
 
 ## 5-minute quickstart
 
@@ -131,6 +163,80 @@ Absolute paths are not part of it, so the same study gives the same IDs in any f
   Ctrl-C stops running cases cleanly and marks them interrupted.
 - Only one apply per study at a time (`.simplan/apply.lock`).
 
+## Running on a SLURM cluster
+
+Set `backend.kind: slurm`. Each case becomes one `sbatch` job; simplan polls `squeue`/`sacct`, holds at most
+`concurrency` jobs in the queue at once, and records each job ID in the state file. `plan`, `apply`, the
+fingerprints and the results are the same as with the local backend. Backend settings are **not** part of
+the fingerprint, so you can run some cases locally and the rest on the cluster, or raise a time limit, without
+rerunning anything that already succeeded.
+
+```yaml
+backend:
+  kind: slurm
+  concurrency: 20              # max jobs queued/running at once
+  account: gts-yourpi          # REQUIRED on PACE: your charge account (run `pace-quota` to list yours)
+  qos: inferno                 # PACE: inferno (charged, normal priority) or embers (free, preemptible)
+  partition: null              # only if your site needs one (null = not set)
+  cpus_per_task: 8             # defaults to solver.threads; keep them equal
+  mem: 16G                     # optional
+  time_limit: "02:00:00"       # per case, HH:MM:SS or D-HH:MM:SS
+  modules: []                  # optional: `module purge`, then `module load` each, in every job (e.g. [gcc/12.3.0])
+  setup: []                    # optional extra shell lines, e.g. ["source ~/su2/env.sh"]
+  container: null              # or {image: su2.sif, runtime: apptainer, args: "--bind /storage"}
+  launcher: null               # e.g. "srun" (needed for MPI builds; see "untested" below)
+  sbatch_args: []              # anything else, e.g. ["--constraint=intel", "--exclusive"]
+  poll_seconds: 30             # how often to ask squeue/sacct; don't go below ~15 on a shared cluster
+  lost_after_seconds: 300      # how long a job may be missing from both squeue and sacct before it counts as failed
+```
+
+The job script for each case is written to `runs/<case>/simplan_job.sh`, so you can read or `sbatch` it by
+hand. The solver's output goes to `runs/<case>/solver.log` and SLURM's own output to `slurm-<jobid>.out`.
+
+**Failures.** A job that ends `FAILED`, `TIMEOUT`, `NODE_FAIL`, `PREEMPTED`, `OUT_OF_MEMORY` or
+`CANCELLED` (by someone else) marks its case `failed`, and the next `apply` retries it. A job that finishes
+but whose results fail a check (for example the drift check) also counts as failed. For a timeout, raise
+`time_limit` and re-apply: only the failed cases run.
+
+**Your login session dropping is fine.** Jobs keep running. The next `simplan apply` reattaches to jobs that
+are still queued or running, adopts ones that finished meanwhile, and resubmits only those that died.
+**Ctrl-C** is different: it `scancel`s the study's running jobs, and the next `apply` resubmits them.
+
+### What to set up on Georgia Tech PACE (Phoenix)
+
+1. **Put the study on storage the compute nodes can see**, e.g. your project or scratch space, not `/tmp`.
+   simplan writes case folders there and the jobs `cd` into them.
+2. **Install simplan on the login node:** `pip install --user git+https://github.com/<you>/simplan`
+   (or clone it and `pip install --user -e .`). It only needs Python 3.9+ and PyYAML.
+3. **Make SU2 findable when you run `simplan`.** simplan resolves the solver on the login node and puts its
+   absolute path in each job script. Pick one:
+   - `module load` the SU2 module, if your site has one, **before** running simplan, *and* list the same module under `modules:` so the job loads its libraries; or
+   - build or download SU2 into your home or project space and `export SIMPLAN_SU2_CFD=/path/to/SU2_CFD`; or
+   - use an Apptainer image via `container:`. The image's hash then replaces the binary's in the fingerprint.
+4. **Set `account`.** Run `pace-quota` to see your charge accounts. Set `qos` to `inferno`, or to `embers` for
+   free, low-priority, preemptible runs. With embers, preempted cases come back as failed and are retried on
+   the next apply.
+5. **Match `cpus_per_task` to `solver.threads`.** The current SU2 command is OpenMP (`SU2_CFD -t N`) on one node.
+6. **Run apply inside `tmux` or `screen`** on the login node. `simplan apply` stays running while it polls.
+   If you get disconnected, log back in, `cd` to the study and run `simplan apply` again.
+7. **Try one case first:** set `concurrency: 1` and a short `time_limit`, or use a one-value parameter, and check
+   that `runs/<case>/solver.log` looks right before submitting the whole sweep.
+
+Not used under SLURM: `solver.timeout_minutes` (use `time_limit`).
+
+### What has NOT been tested
+
+The SLURM backend has been tested **only against a mock SLURM** (`tests/fake_slurm/fakeslurm.py`: real
+`sbatch`/`squeue`/`sacct`/`scancel` commands that run job scripts as local processes and enforce `--time`).
+These have not been exercised yet:
+
+- **A real SLURM cluster, including PACE.** Your first run there is the first real test.
+- **sacct accounting lag and squeue output quirks** of a real cluster. simplan tolerates a job missing from both for `lost_after_seconds`; real clusters may need tuning.
+- **MPI.** `launcher: srun` with an MPI build of SU2 (`ntasks > 1`) is plumbed through but untested. Use the OpenMP build for now.
+- **`module` and Apptainer.** The lines are written into the job script, but the mock has no module system or container runtime.
+- **Job arrays.** Each case is its own job. Fine for tens to a few hundred cases. A very large sweep may hit your site's per-user job limit; keep `concurrency` under it.
+- **Native Windows.** The backend runs SLURM commands on the machine where `simplan` runs, which is a Linux login node in practice.
+
 ## Validation: NACA 0012 vs NASA TMR
 
 `examples/naca0012_tmr/` runs the NASA Turbulence Modeling Resource 2D NACA 0012 validation case
@@ -169,12 +275,18 @@ The five acceptance tests (`tests/test_acceptance.py`):
 4. Killing apply with SIGKILL mid-run, then re-applying, completes the study without redoing finished cases.
 5. The same study in two folders gives identical case IDs and bit-identical results (1 thread).
 
-What's **not** tested yet: running on a different machine or a cluster (that comes with the SLURM backend), and Windows.
+SLURM backend tests (`tests/test_slurm.py`, against the mock SLURM, about 1.5 minutes): same case IDs and
+outputs as local; job script contents; never more than `concurrency` jobs running; a node failure and a timeout
+both become `retry` and succeed on re-apply; a SIGKILLed apply reattaches to still-running jobs and adopts
+finished ones without resubmitting anything; Ctrl-C cancels jobs and the next apply resubmits; config errors;
+and SU2 through the mock is bit-identical with local.
+
+What's **not** tested yet: a real cluster (see "Running on a SLURM cluster"), and Windows.
 simplan is plain Python and should run on Windows, but v0 was developed and tested on Linux.
 
 ## Roadmap
 
-1. SLURM backend (sbatch arrays, per-case resources) with the same plan/apply/state.
+1. Real-cluster validation of the SLURM backend on PACE; job arrays for very large sweeps.
 2. OpenFOAM adapter (dictionary templating, mesh reuse with blockMesh/snappyHexMesh).
 3. OpenMDAO bridge: a driver that calls `apply` for a design of experiments.
 4. Remote state (S3 / shared drive) for teams.

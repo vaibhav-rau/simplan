@@ -1,10 +1,14 @@
-"""apply: run every case the plan marks, in parallel, recording state as it goes."""
+"""apply: run every case the plan marks, in parallel, recording state as it goes.
+
+The backend (local subprocess or SLURM job) only launches, waits for and cancels a
+case. Everything else (case folders, state, outputs, checks, results) is the same for
+both, so plan/apply/resume behave identically whichever backend runs the cases.
+"""
 
 from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import socket
 import subprocess
@@ -14,8 +18,10 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
+from simplan.backends.local import LocalBackend
+from simplan.backends.slurm import ACTIVE, SlurmBackend
 from simplan.extract import extract, run_checks
-from simplan.planner import DONE_MARKER, TO_RUN, UNCHANGED, fmt_params, make_plan, render_plan
+from simplan.planner import DONE_MARKER, RESUME, UNCHANGED, fmt_params, make_plan, render_plan
 from simplan.render import render
 from simplan.results import write_results
 from simplan.solvers import su2
@@ -24,12 +30,12 @@ from simplan.state import ApplyLock, State, atomic_write, now
 LOG = "solver.log"
 
 
-class Aborted(Exception):
-    pass
-
-
 def _say(*args) -> None:
     print(*args, flush=True)
+
+
+def make_backend(study):
+    return SlurmBackend(study) if study.backend["kind"] == "slurm" else LocalBackend(study)
 
 
 def _place(src: Path, dst: Path) -> None:
@@ -96,15 +102,29 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
                 out("Cancelled.")
                 return 1
 
+        backend = make_backend(study)
         state.snapshot("before-apply")
         conc = concurrency or study.backend["concurrency"]
         lock = threading.Lock()
-        procs = set()
+        active = {}          # case_id -> backend handle
         abort = threading.Event()
         done_count = [0]
 
+        # SLURM: a case whose job outlived a crashed apply is reattached, not resubmitted.
+        reattach = {}
+        if backend.kind == "slurm":
+            for c in todo:
+                rec = state.cases.get(c.case_id, {})
+                if c.action == RESUME and rec.get("job_id") and rec.get("backend") == "slurm":
+                    st = backend.probe(rec["job_id"])
+                    if st in ACTIVE or st == "COMPLETED":
+                        reattach[c.case_id] = rec["job_id"]
+                        out(f"  reattaching to SLURM job {rec['job_id']} ({st}) for {c.case_id}")
+
         meshes = {}
         for c in todo:
+            if c.case_id in reattach:
+                continue
             if c.mesh and c.mesh["kind"] == "command" and c.mesh["key"] not in meshes:
                 try:
                     meshes[c.mesh["key"]] = _build_mesh(study, c.mesh, out)
@@ -112,6 +132,8 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
                     meshes[c.mesh["key"]] = e
 
         for c in todo:
+            if c.case_id in reattach:
+                continue
             prev = state.cases.get(c.case_id, {})
             state.cases[c.case_id] = _record(c, "pending", attempts=prev.get("attempts", 0))
         state.save()
@@ -119,38 +141,39 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
         def run_case(c):
             d = study.runs_dir / c.case_id
             rec_prev = state.cases.get(c.case_id, {})
-            with lock:
-                if abort.is_set():
-                    return
-                state.cases[c.case_id] = _record(c, "running", attempts=rec_prev.get("attempts", 0) + 1,
-                                                 started=now(), pid=os.getpid(), host=socket.gethostname())
-                state.save()
             t0 = time.time()
             status, error, outputs = "failed", "", {}
             try:
-                _fresh_dir(d)
-                _prepare(study, c, d, meshes)
-                cmd, env, shell = _command(study, plan, c)
-                tmo = study.solver.get("timeout_minutes")
-                with open(d / LOG, "w") as log:
-                    p = subprocess.Popen(cmd, cwd=d, stdout=log, stderr=subprocess.STDOUT,
-                                         env=env, shell=shell)
-                    with lock:
-                        procs.add(p)
-                    try:
-                        rc = p.wait(timeout=tmo * 60 if tmo else None)
-                    except subprocess.TimeoutExpired:
-                        p.kill()
-                        p.wait()
-                        rc = None
-                    finally:
-                        with lock:
-                            procs.discard(p)
                 if abort.is_set():
-                    raise Aborted()
-                log_text = (d / LOG).read_text(errors="replace")
+                    return
+                if c.case_id in reattach:
+                    handle = backend.handle_for(reattach[c.case_id], d)
+                    t0 = time.time() - (rec_prev.get("elapsed_before_s") or 0)
+                    with lock:
+                        active[c.case_id] = handle
+                else:
+                    with lock:
+                        state.cases[c.case_id] = _record(c, "running", attempts=rec_prev.get("attempts", 0) + 1,
+                                                         started=now(), pid=os.getpid(),
+                                                         host=socket.gethostname(), backend=backend.kind)
+                        state.save()
+                    _fresh_dir(d)
+                    _prepare(study, c, d, meshes)
+                    cmd, env, shell = _command(study, plan, c)
+                    handle = backend.launch(c.case_id, d, cmd, env, shell, LOG)
+                    with lock:
+                        active[c.case_id] = handle
+                        state.cases[c.case_id].update(backend.info(handle))   # job id saved immediately
+                        state.save()
+                rc, error = backend.wait(handle, abort)
+                with lock:
+                    active.pop(c.case_id, None)
+                if abort.is_set():
+                    status, error = "interrupted", "stopped by Ctrl-C"
+                    raise _Stop()
+                log_text = (d / LOG).read_text(errors="replace") if (d / LOG).exists() else ""
                 if rc is None:
-                    ok, error = False, f"timed out after {tmo} min"
+                    ok = False
                 elif study.solver["kind"] == "su2":
                     ok, error = su2.judge(rc, log_text)
                 else:
@@ -166,8 +189,8 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
                     if bad:
                         ok, error = False, "check failed: " + "; ".join(bad)
                 status = "succeeded" if ok else "failed"
-            except Aborted:
-                status, error = "interrupted", "stopped by Ctrl-C"
+            except _Stop:
+                pass
             except Exception as e:  # keep going with the other cases
                 status, error = "failed", f"{type(e).__name__}: {e}"
             rt = time.time() - t0
@@ -176,14 +199,15 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
                     "fingerprint": c.fingerprint, "outputs": outputs, "runtime_s": rt,
                     "finished": now(), "params": c.params}, indent=1))
             with lock:
+                cur = state.cases.get(c.case_id, {})
+                keep = {k: cur.get(k) for k in ("attempts", "started", "job_id", "backend")}
                 state.cases[c.case_id] = _record(c, status, outputs=outputs, runtime_s=rt, error=error,
-                                                 attempts=state.cases[c.case_id].get("attempts", 1),
-                                                 started=state.cases[c.case_id].get("started"),
-                                                 finished=now())
+                                                 finished=now(), **keep)
                 state.save()
                 done_count[0] += 1
                 shown = "  ".join(f"{k}={v:.6g}" for k, v in outputs.items() if isinstance(v, float))
-                msg = f"[{done_count[0]}/{len(todo)}] {c.case_id}  {fmt_params(c.params)}  {status}"
+                job = f" job {keep['job_id']}" if keep.get("job_id") else ""
+                msg = f"[{done_count[0]}/{len(todo)}] {c.case_id}{job}  {fmt_params(c.params)}  {status}"
                 msg += f"  {shown}" if shown else ""
                 msg += f"  ({rt:.1f} s)" + (f"  -- {error}" if error and status != "succeeded" else "")
                 out(msg)
@@ -197,10 +221,10 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
                 _, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
         except KeyboardInterrupt:
             abort.set()
-            out("\nStopping: terminating running cases...")
+            out("\nStopping: cancelling running cases...")
             with lock:
-                for p in list(procs):
-                    p.terminate()
+                for h in list(active.values()):
+                    backend.cancel(h)
             pool.shutdown(wait=True, cancel_futures=True)
             with lock:
                 for c in todo:
@@ -218,7 +242,13 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
         failed = [c for c in todo if state.cases[c.case_id]["status"] != "succeeded"]
         out(f"\nApply complete: {len(todo) - len(failed)} succeeded, {len(failed)} failed. "
             f"Results: {', '.join(f.name for f in files)}  (state serial {state.serial})")
+        if failed:
+            out("Failed cases are retried on the next `simplan apply`.")
         return 0 if not failed else 1
+
+
+class _Stop(Exception):
+    pass
 
 
 def _record(c, status, **kw) -> dict:
@@ -240,10 +270,7 @@ def _prepare(study, c, d: Path, meshes: dict) -> None:
             dst.mkdir(parents=True, exist_ok=True)
         elif rel.as_posix() in render_names:
             text = src.read_text(encoding="utf-8")
-            if study.solver["kind"] == "su2":
-                text = c.config_text
-            else:
-                text = render(text, c.params, rel.as_posix())
+            text = c.config_text if study.solver["kind"] == "su2" else render(text, c.params, rel.as_posix())
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(text, encoding="utf-8")
         else:

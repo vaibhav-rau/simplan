@@ -244,13 +244,27 @@ def load_study(path: Any) -> Study:
         if "min" not in c and "max" not in c:
             raise StudyError(f"check on '{c['output']}' needs min and/or max")
 
-    backend = dict(data.get("backend") or {})
+    # a key set to null (``container: null``) means "not set"
+    backend = {k: v for k, v in dict(data.get("backend") or {}).items() if v is not None}
     backend.setdefault("kind", "local")
-    if backend["kind"] != "local":
-        raise StudyError("backend.kind must be 'local' in v0 (SLURM is next)")
+    if backend["kind"] not in ("local", "slurm"):
+        raise StudyError("backend.kind must be 'local' or 'slurm'")
     conc = backend.setdefault("concurrency", 1)
     if not isinstance(conc, int) or conc < 1:
         raise StudyError("backend.concurrency must be a positive integer")
+    if backend["kind"] == "slurm":
+        from simplan.backends.slurm import validate
+
+        def _err(msg):
+            raise StudyError(msg)
+        validate(backend, _err)
+        if backend.get("container"):
+            backend["container"] = dict(backend["container"])
+            img = Path(str(backend["container"]["image"]))
+            backend["container"]["image"] = img if img.is_absolute() else (root / img).resolve()
+    elif set(backend) - {"kind", "concurrency"}:
+        raise StudyError(f"backend: key(s) {sorted(set(backend) - {'kind', 'concurrency'})} "
+                         "only apply to kind: slurm")
 
     return Study(path=path, root=root, name=name.strip(), template=template, solver=solver,
                  mesh=mesh, parameters=parameters, design=design, outputs=outputs,

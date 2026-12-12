@@ -54,6 +54,14 @@ def point_key(params: dict) -> str:
 
 
 def _solver_identity(study: Study, cache: BinaryCache):
+    container = study.backend.get("container") if study.backend["kind"] == "slurm" else None
+    if study.solver["kind"] == "su2" and container:
+        # SU2 lives inside the container image: the image's hash identifies the solver.
+        img = Path(container["image"])
+        if not img.is_file():
+            raise StudyError(f"backend.container.image not found: {img}")
+        return ({"kind": "su2", "container_sha256": cache.sha(img),
+                 "executable": study.solver["executable"]}, study.solver["executable"])
     if study.solver["kind"] == "su2":
         exe = su2.find_executable(study)
         return {"kind": "su2", "binary_sha256": cache.sha(exe)}, exe
@@ -169,6 +177,9 @@ def make_plan(study: Study, state: State, holding_lock: bool = False) -> Plan:
             case.recovered = json.loads(marker.read_text())
         elif rec and rec.get("status") in ("running", "interrupted"):
             case.action, case.reason = RESUME, "interrupted by a crash or Ctrl-C"
+            if rec.get("job_id") and rec.get("backend") == "slurm" and study.backend["kind"] == "slurm":
+                case.reason = (f"apply stopped while SLURM job {rec['job_id']} was {rec['status']}; "
+                               "will reattach if it is still alive or finished")
         elif rec and rec.get("status") == "failed":
             case.action, case.reason = RETRY, rec.get("error", "failed")
         elif _marker_ok(marker, fp):
