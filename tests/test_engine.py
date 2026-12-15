@@ -1,5 +1,8 @@
 """Plan/apply/state logic, driven by a fake solver (no SU2 needed)."""
 
+import sys
+
+import pytest
 import json
 
 from simplan.planner import CREATE, RERUN, RETRY, UNCHANGED, make_plan
@@ -96,3 +99,53 @@ def test_mesh_file_placeholder_and_mesh_command(tmp_path):
     assert _apply(q) == 0
     assert len(list((tmp_path / "gen" / ".simplan" / "meshes").iterdir())) == 2
     assert (tmp_path / "gen" / "runs").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sends SIGINT to a process group (POSIX)")
+def test_ctrl_c_in_a_terminal_marks_cases_interrupted_and_leaves_no_solver(tmp_path):
+    """A real terminal's Ctrl-C hits simplan AND its solvers at once (found on Windows, where it
+    produced 'failed' cases and an orphaned SU2). Send SIGINT to the whole process group."""
+    import json, os, signal, subprocess, time
+    from conftest import REPO
+    p = make_fake_study(tmp_path, [1, 2, 3, 4], sleep=20.0, concurrency=2)
+    env = dict(os.environ, PYTHONPATH=str(REPO / "src"))
+    proc = subprocess.Popen([sys.executable, "-m", "simplan", "apply", "--yes", "-f", str(p)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+                            start_new_session=True)
+    state_file = tmp_path / ".simplan" / "state.json"
+    def running():
+        try:
+            return [k for k, r in json.loads(state_file.read_text())["cases"].items() if r["status"] == "running"]
+        except (OSError, ValueError):
+            return []
+    end = time.time() + 30
+    while len(running()) < 2 and time.time() < end:
+        time.sleep(0.1)
+    assert len(running()) == 2
+    os.killpg(proc.pid, signal.SIGINT)                     # like pressing Ctrl-C in the terminal
+    assert proc.wait(30) == 130
+    st = json.loads(state_file.read_text())["cases"]
+    statuses = sorted(r["status"] for r in st.values())
+    assert "failed" not in statuses and statuses.count("interrupted") >= 2, statuses
+    time.sleep(0.5)
+    left = subprocess.run(["pgrep", "-f", str(tmp_path)], capture_output=True, text=True).stdout.split()
+    assert left == [], f"solver processes left running: {left}"
+    s = load_study(p)
+    acts = {c.action for c in make_plan(s, State(s.state_dir)).cases}
+    assert "retry" not in acts and "resume" in acts
+
+
+@pytest.mark.parametrize("code", [130, 0xC000013A])
+def test_solver_killed_by_ctrl_c_is_interrupted_not_failed(tmp_path, code):
+    """Deterministic version of the race above: the solver exits with a Ctrl-C exit code before
+    simplan's main thread has seen the interrupt. It must be 'interrupted' (resume), not 'failed'."""
+    p = make_fake_study(tmp_path, [1])
+    exit_cmd = f"exit {code}" if code < 256 else f'{sys.executable} -c "import sys; sys.exit({code})"'
+    p.write_text(p.read_text().replace('run: "python3 solver.py {{ x }} 0 0.0"', f"run: '{exit_cmd}'"))
+    if code >= 256 and sys.platform != "win32":
+        pytest.skip("exit codes above 255 only exist on Windows")
+    apply(load_study(p), assume_yes=True, out=lambda *_: None)
+    s = load_study(p)
+    st = State(s.state_dir)
+    assert [r["status"] for r in st.cases.values()] == ["interrupted"]
+    assert [c.action for c in make_plan(s, st).cases] == ["resume"]

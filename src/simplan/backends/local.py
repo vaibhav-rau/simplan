@@ -29,6 +29,7 @@ class LocalBackend:
                 if rc is not None:
                     return rc, ""
                 if abort.is_set():
+                    self.cancel(handle)
                     return None, "stopped by Ctrl-C"
                 if self.timeout_s and time.time() - handle["t0"] > self.timeout_s:
                     p.kill()
@@ -39,7 +40,13 @@ class LocalBackend:
             handle["log"].close()
 
     def cancel(self, handle) -> None:
+        """Stop the solver and make sure it is gone (no orphaned solver processes)."""
+        p = handle["proc"]
         try:
-            handle["proc"].terminate()
+            p.terminate()
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
         except OSError:
             pass

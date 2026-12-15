@@ -29,6 +29,11 @@ from simplan.state import ApplyLock, State, atomic_write, now
 
 LOG = "solver.log"
 
+# Exit codes of a solver stopped by Ctrl-C. In a terminal, Ctrl-C reaches the solver at the same
+# moment as simplan, so a worker can see this exit before the main thread sees the interrupt.
+#   -2: killed by SIGINT (POSIX)   130: shell convention   0xC000013A: STATUS_CONTROL_C_EXIT (Windows)
+CTRL_C_EXIT_CODES = {-2, 130, 0xC000013A, 0xC000013A - (1 << 32)}
+
 
 def _say(*args) -> None:
     print(*args, flush=True)
@@ -151,6 +156,8 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
                     t0 = time.time() - (rec_prev.get("elapsed_before_s") or 0)
                     with lock:
                         active[c.case_id] = handle
+                        if abort.is_set():
+                            backend.cancel(handle)
                 else:
                     with lock:
                         state.cases[c.case_id] = _record(c, "running", attempts=rec_prev.get("attempts", 0) + 1,
@@ -165,10 +172,12 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
                         active[c.case_id] = handle
                         state.cases[c.case_id].update(backend.info(handle))   # job id saved immediately
                         state.save()
+                        if abort.is_set():          # Ctrl-C arrived while launching: don't leave it running
+                            backend.cancel(handle)
                 rc, error = backend.wait(handle, abort)
                 with lock:
                     active.pop(c.case_id, None)
-                if abort.is_set():
+                if abort.is_set() or (rc in CTRL_C_EXIT_CODES and backend.kind == "local"):
                     status, error = "interrupted", "stopped by Ctrl-C"
                     raise _Stop()
                 log_text = (d / LOG).read_text(errors="replace") if (d / LOG).exists() else ""
