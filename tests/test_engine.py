@@ -149,3 +149,17 @@ def test_solver_killed_by_ctrl_c_is_interrupted_not_failed(tmp_path, code):
     st = State(s.state_dir)
     assert [r["status"] for r in st.cases.values()] == ["interrupted"]
     assert [c.action for c in make_plan(s, st).cases] == ["resume"]
+
+
+def test_drift_window_longer_than_history_is_an_error_not_a_number(tmp_path):
+    """Found on the real-SLURM run: 400 iterations with window 500 reported drift=155 (vs iteration 0)."""
+    from simplan.extract import extract
+    d = tmp_path / "case"; d.mkdir()
+    (d / "history.csv").write_text("Inner_Iter,CD\n" + "".join(f"{i},{0.01 + 1.0 / (i + 1)}\n" for i in range(400)))
+    outs = [{"name": "CD_drift", "from": "history", "column": "CD", "at": "drift", "window": 500}]
+    values, errs = extract(outs, d, "history.csv", "solver.log")
+    assert values["CD_drift"] is None and errs and "only 400 rows" in errs[0]
+    outs[0]["window"] = 100
+    values, errs = extract(outs, d, "history.csv", "solver.log")
+    cd = lambda i: 0.01 + 1.0 / (i + 1)
+    assert not errs and abs(values["CD_drift"] - abs(cd(399) - cd(299)) / cd(399)) < 1e-12

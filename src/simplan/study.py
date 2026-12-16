@@ -258,6 +258,10 @@ def load_study(path: Any) -> Study:
         def _err(msg):
             raise StudyError(msg)
         validate(backend, _err)
+        cpt = backend.get("cpus_per_task")
+        if cpt is not None and solver["threads"] > cpt:
+            raise StudyError(f"solver.threads ({solver['threads']}) is more than backend.cpus_per_task ({cpt}): "
+                             "each task would run more threads than it has cores. Make them equal.")
         if backend.get("container"):
             backend["container"] = dict(backend["container"])
             img = Path(str(backend["container"]["image"]))

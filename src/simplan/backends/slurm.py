@@ -58,8 +58,19 @@ class SlurmBackend:
         lines += ["", "# written by simplan; the case folder must be on a filesystem the compute nodes see",
                   f"cd {shlex.quote(str(d))} || exit 97", f"rm -f {EXITCODE_FILE}"]
         if b.get("modules"):
-            lines.append("module purge 2>/dev/null || true")
-            lines += [f"module load {m}" for m in b["modules"]]
+            # `module` only exists in the job if the submitting shell exported it (a login shell
+            # with Lmod usually does; cron or a plain `bash -c` does not). Load it if missing.
+            lines += ["if ! type module >/dev/null 2>&1; then",
+                      "  # /etc/profile first: like a login shell, it also sets the site's MODULEPATH",
+                      "  for f in /etc/profile /etc/profile.d/lmod.sh /etc/profile.d/modules.sh \\",
+                      "           /usr/share/lmod/lmod/init/bash /usr/share/Modules/init/bash; do",
+                      "    [ -f \"$f\" ] && . \"$f\" >/dev/null 2>&1 && type module >/dev/null 2>&1 && break",
+                      "  done",
+                      "fi",
+                      "type module >/dev/null 2>&1 || { echo 'simplan: the module command is not available in this job' >&2; exit 98; }",
+                      "module purge 2>/dev/null || true"]
+            lines += [f"module load {shlex.quote(m)} || {{ echo 'simplan: module load {m} failed' >&2; exit 98; }}"
+                      for m in b["modules"]]
         lines += list(b.get("setup", []))
         lines += [f"export OMP_NUM_THREADS={self.threads}",
                   f"{cmd_str} > {log_name} 2>&1",
@@ -115,6 +126,11 @@ class SlurmBackend:
             if state in ACTIVE:
                 unknown_since = None
             elif state == "UNKNOWN":
+                # The job script writes the solver's exit code as its very last step, so if that
+                # file exists the job has finished, even when accounting (sacct) is down or lagging.
+                rc = _read_rc(d)
+                if rc is not None:
+                    return rc, ""
                 # just submitted (not visible yet) or accounting lag; give it a while
                 unknown_since = unknown_since or time.time()
                 if time.time() - unknown_since > self.lost_after:
@@ -125,7 +141,7 @@ class SlurmBackend:
                     return (rc if rc is not None else 0), ""
                 if state == "FAILED" and rc is not None:
                     return rc, ""   # the solver itself failed; let the solver adapter explain
-                return None, f"SLURM job {job} ended {state}"
+                return None, f"SLURM job {job} ended {state}" + _slurm_out_hint(d, job)
             _sleep(self.poll, abort)
 
     def cancel(self, handle) -> None:
@@ -169,3 +185,13 @@ def validate(b: dict, err) -> None:
     if "commands" in b and not (isinstance(b["commands"], dict)
                                 and set(b["commands"]) <= {"sbatch", "squeue", "sacct", "scancel"}):
         err("backend.commands may only set sbatch, squeue, sacct, scancel")
+
+
+def _slurm_out_hint(d, job) -> str:
+    """The last line of the job's SLURM output, which usually says why a job died early."""
+    f = Path(d) / f"slurm-{job}.out"
+    try:
+        lines = [l.strip() for l in f.read_text(errors="replace").splitlines() if l.strip()]
+    except OSError:
+        return ""
+    return f": {lines[-1][:200]} (see {f.name})" if lines else ""

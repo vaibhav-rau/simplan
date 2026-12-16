@@ -58,9 +58,12 @@ def extract(outputs: list, case_dir: Path, history_name: str, log_name: str) -> 
                 if o["at"] == "drift":
                     # relative change over the last `window` iterations: a solver-agnostic
                     # "has this quantity stopped moving?" measure
-                    w = min(o.get("window", 200), len(series) - 1)
-                    if w < 1:
-                        raise ValueError(f"not enough rows in {history_name} for a drift window")
+                    w = o.get("window", 200)
+                    if len(series) < w + 1:
+                        # never shrink the window: comparing against the first iterations
+                        # (the initial guess) gives a meaningless number
+                        raise ValueError(f"drift window is {w} iterations but {history_name} has only "
+                                         f"{len(series)} rows; lower the window or run more iterations")
                     values[name] = abs(series[-1] - series[-1 - w]) / max(abs(series[-1]), 1e-30)
                 else:
                     values[name] = {"last": series[-1], "max": max(series), "min": min(series)}[o["at"]]

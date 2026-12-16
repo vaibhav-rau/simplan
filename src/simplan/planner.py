@@ -98,6 +98,8 @@ def _explain(old: dict, new: dict) -> str:
         if k == "config":
             o, n = old.get(k) or {}, new.get(k) or {}
             diffs += [f"{name} changed" for name in sorted(set(o) | set(n)) if o.get(name) != n.get(name)]
+        elif k == "solver" and ("container_sha256" in str(old.get(k)) or "container_sha256" in str(new.get(k))):
+            diffs.append("solver container image changed")
         else:
             diffs.append(labels.get(k, k))
     return ", ".join(diffs) or "inputs changed"

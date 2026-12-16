@@ -67,6 +67,9 @@ def fake_slurm(tmp_path, monkeypatch):
         shim = bindir / cmd
         shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" {cmd} "$@"\n')
         shim.chmod(0o755)
+    module = bindir / "module"                   # the mock cluster's module system: logs what is loaded
+    module.write_text(f'#!/bin/sh\necho "$@" >> "{spool}/module.log"\n')
+    module.chmod(0o755)
     monkeypatch.setenv("FAKE_SLURM_DIR", str(spool))
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     fake = Fake(spool)
@@ -236,6 +239,17 @@ def test_ctrl_c_then_resume_resubmits_cancelled_jobs(tmp_path, fake_slurm):
     assert len(fake_slurm.submissions()) == 4
 
 
+def test_finished_job_is_recognised_during_an_accounting_outage(tmp_path, fake_slurm):
+    """Found on the real-SLURM run: with slurmdbd down, a finished job is gone from squeue and sacct
+    errors, so simplan called it 'vanished' and failed a case that had succeeded."""
+    p = slurm_study(tmp_path, [1, 2], sleep=1.0)
+    p.write_text(p.read_text().replace("lost_after_seconds: 20", "lost_after_seconds: 3"))
+    fake_slurm.spool.mkdir(parents=True, exist_ok=True)
+    (fake_slurm.spool / "sacct_down").write_text("")
+    assert run(p) == 0
+    assert {r["status"] for r in state(p)["cases"].values()} == {"succeeded"}
+
+
 def test_slurm_settings_are_validated(tmp_path):
     p = make_fake_study(tmp_path, [1])
     p.write_text(p.read_text().replace("backend: {kind: local, concurrency: 2}",
@@ -250,6 +264,10 @@ def test_slurm_settings_are_validated(tmp_path):
         load_study(p)
     p.write_text(p.read_text().replace("kind: local, qos: x", "kind: slurm, container: null, partition: null"))
     s = load_study(p)                            # null means "not set"
+    p.write_text(p.read_text().replace("container: null", "cpus_per_task: 1").replace(
+        'run: "python3', 'threads: 4, run: "python3'))
+    with pytest.raises(StudyError, match="more than backend.cpus_per_task"):
+        load_study(p)                            # found on the real-SLURM MPI run
     assert "container" not in s.backend and "partition" not in s.backend
 
 

@@ -118,6 +118,8 @@ def squeue(args):
 
 
 def sacct(args):
+    if (SPOOL / "sacct_down").exists():          # test helper: accounting outage (slurmdbd down)
+        sys.exit("sacct: error: slurm_persist_conn_open_without_init: failed to open persistent connection")
     jid = args[args.index("-j") + 1]
     try:
         job = load(jid)

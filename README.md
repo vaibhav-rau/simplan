@@ -184,7 +184,7 @@ backend:
   modules: []                  # optional: `module purge`, then `module load` each, in every job (e.g. [gcc/12.3.0])
   setup: []                    # optional extra shell lines, e.g. ["source ~/su2/env.sh"]
   container: null              # or {image: su2.sif, runtime: apptainer, args: "--bind /storage"}
-  launcher: null               # e.g. "srun" (needed for MPI builds; see "untested" below)
+  launcher: null               # MPI builds: "srun --mpi=pmi2" with ntasks > 1 (keep solver.threads 1)
   sbatch_args: []              # anything else, e.g. ["--constraint=intel", "--exclusive"]
   poll_seconds: 30             # how often to ask squeue/sacct; don't go below ~15 on a shared cluster
   lost_after_seconds: 300      # how long a job may be missing from both squeue and sacct before it counts as failed
@@ -238,13 +238,19 @@ Besides the mock SLURM in the test suite, the backend was run against a **real S
 - Ctrl-C `scancel`led the jobs (`CANCELLED` in `sacct`); the next apply resubmitted.
 - A node taken `DOWN` mid-job: SLURM requeued the job, simplan kept waiting, and the case succeeded.
 - A job `scancel`led by someone else became `retry` and succeeded on re-apply.
+- **Environment modules (Lmod):** `modules:` loaded an SU2 module inside the job, also when `apply` ran from
+  a plain non-login shell (the job script loads the module system itself if `module` is missing). A module
+  that doesn't exist fails the job at once with `module load ... failed`, shown in `plan`.
+- **MPI:** the official MPICH build of SU2 ran as 2 MPI ranks with `ntasks: 2` and `launcher: "srun --mpi=pmi2"`.
+- **Accounting outage:** with `slurmdbd` stopped for 150 s (so `sacct` errors once a job leaves `squeue`),
+  a finished job was still recognised from its exit-code file and the case succeeded.
+- **Apptainer:** an SU2 image ran with `container: {image: su2.sif, args: "--userns"}` and no SU2 on the
+  host, giving the same results as the native build; rebuilding the image marks cases to rerun.
 
 Not tested yet:
 
 - **PACE itself**: its scheduler settings, storage, queue times and preemption on `embers`.
-- **Accounting lag on a busy cluster.** On the test cluster `sacct` was immediate. simplan tolerates a job missing from both `squeue` and `sacct` for `lost_after_seconds`.
-- **MPI.** `launcher: srun` with an MPI build of SU2 (`ntasks > 1`) is plumbed through but untested. Use the OpenMP build for now.
-- **`module` and Apptainer.** The lines are written into the job script, but neither test cluster had a module system or container runtime.
+- **Multi-node MPI** (`nodes > 1`): the test cluster had one node.
 - **Job arrays.** Each case is its own job. Fine for tens to a few hundred cases. A very large sweep may hit your site's per-user job limit; keep `concurrency` under it.
 - **Running the SLURM backend from Windows.** The backend runs SLURM commands on the machine where `simplan` runs, which is a Linux login node in practice.
 
