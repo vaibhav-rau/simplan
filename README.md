@@ -78,7 +78,7 @@ You need Python 3.9+ and SU2 (tested with SU2 8.6.0).
    simplan plan
    simplan apply          # asks to confirm; --yes to skip
    ```
-   Each case runs 2000 SU2 iterations; the whole sweep takes a few minutes on 4 cores.
+   Each case runs 2000 SU2 iterations; the whole sweep takes about 3 to 6 minutes on a 4-core machine.
 5. **Look at the results**:
    ```bash
    simplan show           # table; --format csv|json
@@ -281,8 +281,11 @@ both become `retry` and succeed on re-apply; a SIGKILLed apply reattaches to sti
 finished ones without resubmitting anything; Ctrl-C cancels jobs and the next apply resubmits; config errors;
 and SU2 through the mock is bit-identical with local.
 
-What's **not** tested yet: a real cluster (see "Running on a SLURM cluster"), and Windows.
-simplan is plain Python and should run on Windows, but v0 was developed and tested on Linux.
+**Windows** (PowerShell 5.1, Python 3.11, SU2 8.6.0 win64-omp) was checked by hand: the quickstart, a re-plan
+with zero changes, a study folder whose path contains spaces, a killed apply that resumes, and Ctrl-C (cases
+marked interrupted, no solver left running). The automated test suite runs on Linux; the SLURM tests need POSIX.
+
+What's **not** tested yet: a real cluster (see "Running on a SLURM cluster").
 
 ## Roadmap
 

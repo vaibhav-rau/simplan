@@ -10,3 +10,4 @@ results.csv
 results.parquet
 # grids fetched on demand
 examples/naca0012_tmr/grids/
+.venv/
