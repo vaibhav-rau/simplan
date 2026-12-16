@@ -6,7 +6,7 @@ which cases are new, changed, failed or already done, and why, before you spend 
 `simplan apply` runs them in parallel, records every case in a versioned state file, writes one
 results table, and picks up where it stopped after a crash.
 
-Scope: **SU2 only**, on your own machine or on a **SLURM cluster** (tested against a mock SLURM only so far; see below). OpenFOAM and an OpenMDAO bridge come next.
+Scope: **SU2 only**, on your own machine or on a **SLURM cluster** (tested on a real single-node SLURM 23.11, not yet on a production cluster; see below). OpenFOAM and an OpenMDAO bridge come next.
 
 ```
 $ simplan plan
@@ -224,18 +224,29 @@ are still queued or running, adopts ones that finished meanwhile, and resubmits 
 
 Not used under SLURM: `solver.timeout_minutes` (use `time_limit`).
 
-### What has NOT been tested
+### What has been tested, and what hasn't
 
-The SLURM backend has been tested **only against a mock SLURM** (`tests/fake_slurm/fakeslurm.py`: real
-`sbatch`/`squeue`/`sacct`/`scancel` commands that run job scripts as local processes and enforce `--time`).
-These have not been exercised yet:
+Besides the mock SLURM in the test suite, the backend was run against a **real SLURM 23.11** (one node with
+`slurmctld`, `slurmd` and `slurmdbd`/MariaDB accounting, enforcing accounts and QOS the way PACE does):
 
-- **A real SLURM cluster, including PACE.** Your first run there is the first real test.
-- **sacct accounting lag and squeue output quirks** of a real cluster. simplan tolerates a job missing from both for `lost_after_seconds`; real clusters may need tuning.
+- A one-case SU2 study (the PACE smoke test) ran as a real job under `--account`/`--qos`, with the same
+  CL and CD as a local run, and a re-plan showed nothing to run.
+- Concurrency limit held (peak 2 of 2, from `sacct` start/end times).
+- A SLURM `TIMEOUT` became `retry`; raising `time_limit` and re-applying succeeded.
+- Killing `apply` with SIGKILL left the jobs running; re-apply reattached to them, and nothing was resubmitted.
+- Jobs that finished while `apply` was dead were adopted from `sacct` without rerunning.
+- Ctrl-C `scancel`led the jobs (`CANCELLED` in `sacct`); the next apply resubmitted.
+- A node taken `DOWN` mid-job: SLURM requeued the job, simplan kept waiting, and the case succeeded.
+- A job `scancel`led by someone else became `retry` and succeeded on re-apply.
+
+Not tested yet:
+
+- **PACE itself**: its scheduler settings, storage, queue times and preemption on `embers`.
+- **Accounting lag on a busy cluster.** On the test cluster `sacct` was immediate. simplan tolerates a job missing from both `squeue` and `sacct` for `lost_after_seconds`.
 - **MPI.** `launcher: srun` with an MPI build of SU2 (`ntasks > 1`) is plumbed through but untested. Use the OpenMP build for now.
-- **`module` and Apptainer.** The lines are written into the job script, but the mock has no module system or container runtime.
+- **`module` and Apptainer.** The lines are written into the job script, but neither test cluster had a module system or container runtime.
 - **Job arrays.** Each case is its own job. Fine for tens to a few hundred cases. A very large sweep may hit your site's per-user job limit; keep `concurrency` under it.
-- **Native Windows.** The backend runs SLURM commands on the machine where `simplan` runs, which is a Linux login node in practice.
+- **Running the SLURM backend from Windows.** The backend runs SLURM commands on the machine where `simplan` runs, which is a Linux login node in practice.
 
 ## Validation: NACA 0012 vs NASA TMR
 
@@ -285,7 +296,7 @@ and SU2 through the mock is bit-identical with local.
 with zero changes, a study folder whose path contains spaces, a killed apply that resumes, and Ctrl-C (cases
 marked interrupted, no solver left running). The automated test suite runs on Linux; the SLURM tests need POSIX.
 
-What's **not** tested yet: a real cluster (see "Running on a SLURM cluster").
+What's **not** tested yet: PACE or another production cluster (see "Running on a SLURM cluster").
 
 ## Roadmap
 
