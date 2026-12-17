@@ -206,7 +206,7 @@ are still queued or running, adopts ones that finished meanwhile, and resubmits 
 
 1. **Put the study on storage the compute nodes can see**, e.g. your project or scratch space, not `/tmp`.
    simplan writes case folders there and the jobs `cd` into them.
-2. **Install simplan on the login node:** `pip install --user git+https://github.com/<you>/simplan`
+2. **Install simplan on the login node:** `pip install --user git+https://github.com/vaibhav-rau/simplan`
    (or clone it and `pip install --user -e .`). It only needs Python 3.9+ and PyYAML.
 3. **Make SU2 findable when you run `simplan`.** simplan resolves the solver on the login node and puts its
    absolute path in each job script. Pick one:

@@ -16,6 +16,11 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Physics",
 ]
 
+[project.urls]
+Homepage = "https://github.com/vaibhav-rau/simplan"
+Repository = "https://github.com/vaibhav-rau/simplan"
+Issues = "https://github.com/vaibhav-rau/simplan/issues"
+
 [project.optional-dependencies]
 parquet = ["pandas", "pyarrow"]
 test = ["pytest"]
