@@ -65,3 +65,31 @@ def test_drift_output(tmp_path):
                          {"name": "d9", "from": "history", "column": "CD", "at": "drift", "window": 9}],
                         tmp_path, "history.csv", "solver.log")
     assert not errs and out["d"] == 0 and abs(out["d9"] - 1e-4 / 0.0101) < 1e-12
+
+
+def test_band_catches_an_oscillation_that_drift_misses(tmp_path):
+    """A force that oscillates and happens to end where it was `window` iterations ago:
+    the two-point drift says 0, the band (max - min over the window) does not."""
+    import math
+    from simplan.extract import extract
+    rows = ["Inner_Iter,CD"] + [f"{i},{0.01 + 0.002 * math.sin(2 * math.pi * i / 50)}" for i in range(401)]
+    (tmp_path / "history.csv").write_text("\n".join(rows) + "\n")
+    outs = [{"name": "drift", "from": "history", "column": "CD", "at": "drift", "window": 100},
+            {"name": "band", "from": "history", "column": "CD", "at": "band", "window": 100}]
+    values, errs = extract(outs, tmp_path, "history.csv", "solver.log")
+    assert not errs
+    assert values["drift"] < 1e-9
+    assert abs(values["band"] - 0.4) < 0.01      # 0.004 peak-to-peak over a mean of 0.01
+
+
+def test_floor_stops_a_near_zero_quantity_from_dividing_by_zero(tmp_path):
+    """Lift at 0 deg is ~1e-6: a tiny wobble is a huge relative change unless a floor is set."""
+    from simplan.extract import extract
+    rows = ["Inner_Iter,CL"] + [f"{i},{3e-6 if i % 2 else -3e-6}" for i in range(301)]
+    (tmp_path / "history.csv").write_text("\n".join(rows) + "\n")
+    outs = [{"name": "raw", "from": "history", "column": "CL", "at": "band", "window": 100},
+            {"name": "floored", "from": "history", "column": "CL", "at": "band", "window": 100, "floor": 0.01}]
+    values, errs = extract(outs, tmp_path, "history.csv", "solver.log")
+    assert not errs
+    assert values["raw"] > 10          # 6e-6 peak-to-peak over a mean of ~6e-8
+    assert abs(values["floored"] - 6e-6 / 0.01) < 1e-12

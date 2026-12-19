@@ -225,12 +225,15 @@ def load_study(path: Any) -> Study:
         if src == "history":
             if "column" not in o:
                 raise StudyError(f"output '{o['name']}' needs 'column'")
-            if o.setdefault("at", "last") not in ("last", "max", "min", "drift"):
-                raise StudyError(f"output '{o['name']}': at must be last, max, min or drift")
-            if o["at"] == "drift":
+            if o.setdefault("at", "last") not in ("last", "max", "min", "drift", "band"):
+                raise StudyError(f"output '{o['name']}': at must be last, max, min, drift or band")
+            if o["at"] in ("drift", "band"):
                 w = o.setdefault("window", 200)
                 if not isinstance(w, int) or w < 1:
                     raise StudyError(f"output '{o['name']}': window must be a positive integer")
+                fl = o.setdefault("floor", 0.0)
+                if isinstance(fl, bool) or not isinstance(fl, (int, float)) or fl < 0:
+                    raise StudyError(f"output '{o['name']}': floor must be a number >= 0")
         elif src == "log":
             if "regex" not in o:
                 raise StudyError(f"output '{o['name']}' needs 'regex'")

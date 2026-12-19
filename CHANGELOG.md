@@ -9,6 +9,10 @@ What changed, and what testing found along the way. Dates match the commit histo
   iteration 147 with drag 21% high, as documented; with 2 threads it crosses at 150 with drag 16% high.
   Added to VALIDATION.md, with the chart in the README.
 - README: how the drift check relates to a solver's own Cauchy convergence criterion.
+- New `at: band` output: (max − min) over the window, relative to the window's mean. Unlike the
+  two-point `drift`, it catches an oscillating force that ends near where it started the window.
+- New `floor:` for `drift` and `band`, so a near-zero quantity (lift at 0°) doesn't divide by ~0.
+- README: case IDs match across machines only with the same SU2 binary; thread count is not fingerprinted.
 
 ## 0.1.0 (2026-12-17): first public release
 

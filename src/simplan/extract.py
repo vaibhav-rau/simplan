@@ -55,16 +55,26 @@ def extract(outputs: list, case_dir: Path, history_name: str, log_name: str) -> 
                 series = [row[idx] for row in data if len(row) > idx]
                 if not series:
                     raise ValueError(f"{history_name} has no data rows")
-                if o["at"] == "drift":
-                    # relative change over the last `window` iterations: a solver-agnostic
-                    # "has this quantity stopped moving?" measure
+                if o["at"] in ("drift", "band"):
+                    # solver-agnostic "has this quantity stopped moving?" measures over the
+                    # last `window` iterations, relative to the quantity's size.
+                    #   drift: |end - value `window` iterations earlier|  (two points)
+                    #   band:  max - min over the whole window, so an oscillation that
+                    #          happens to return to the same value is still caught
+                    # `floor` keeps a quantity that is near zero (lift at 0 deg) from
+                    # dividing by ~0: the change is divided by max(|scale|, floor).
                     w = o.get("window", 200)
                     if len(series) < w + 1:
                         # never shrink the window: comparing against the first iterations
                         # (the initial guess) gives a meaningless number
-                        raise ValueError(f"drift window is {w} iterations but {history_name} has only "
+                        raise ValueError(f"{o['at']} window is {w} iterations but {history_name} has only "
                                          f"{len(series)} rows; lower the window or run more iterations")
-                    values[name] = abs(series[-1] - series[-1 - w]) / max(abs(series[-1]), 1e-30)
+                    tail = series[-1 - w:]
+                    if o["at"] == "drift":
+                        change, scale = abs(tail[-1] - tail[0]), abs(tail[-1])
+                    else:
+                        change, scale = max(tail) - min(tail), abs(sum(tail) / len(tail))
+                    values[name] = change / max(scale, float(o.get("floor", 0.0)), 1e-30)
                 else:
                     values[name] = {"last": series[-1], "max": max(series), "min": min(series)}[o["at"]]
             else:

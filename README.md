@@ -139,6 +139,12 @@ backend:
   In the NACA 0012 example, the density residual dipped below 1e-9 at iteration 147 while drag was still
   21% off its converged value. So outputs can be `at: drift` (relative change over the last `window`
   iterations), and `checks:` marks any case that misses a bound as failed. It is then retried on the next apply.
+  - `at: drift` compares two points: the last value and the value `window` iterations earlier.
+  - `at: band` uses the whole window: (max − min) over the last `window` iterations, divided by the window's mean.
+    It also catches a quantity that oscillates and happens to end near where it was `window` iterations ago,
+    which `drift` can miss. Prefer `band` for anything that might oscillate.
+  - `floor: x` divides by at least `x`. Use it for a quantity near zero, such as lift at 0°, where a tiny
+    wobble would otherwise look like a huge relative change: `{name: CL_band, column: CL, at: band, window: 500, floor: 0.01}`.
 - **Mesh step.** Use `mesh: {file: ...}` for one mesh, with an optional placeholder in the path to pick a grid
   by parameter. For a generated mesh use
   `mesh: {command: "python make_mesh.py {{ chord }}", inputs: [make_mesh.py], output: mesh.su2,
@@ -153,7 +159,10 @@ Every case gets a **fingerprint**: a SHA-256 over everything that can change its
 That covers the rendered config, every other file in the template, the mesh contents (or mesh recipe),
 the SU2 binary's own hash, and the parameter values.
 The case ID is the fingerprint's first 12 characters, and the case runs in `runs/<case_id>/`.
-Absolute paths are not part of it, so the same study gives the same IDs in any folder or on any machine.
+Absolute paths are not part of it, so the same study gives the same IDs in any folder, and on another
+machine too as long as it uses the same SU2 binary (a different build has a different hash, so its cases get new IDs).
+The thread count is not part of it: OpenMP sums in a different order with a different thread count, so the last
+digits of a result can differ, and the drift check is what tells you whether that matters.
 
 | Plan symbol | Meaning |
 |---|---|
