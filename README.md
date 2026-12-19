@@ -31,8 +31,12 @@ shell scripts can't tell the difference.**
 While validating simplan's own NACA 0012 example against NASA's reference data, the first case setup used a
 common stopping rule: stop when the density residual drops below 1e-9. At 0° angle of attack SU2 hit that at
 **iteration 147, exited with "Exit Success", and reported a drag coefficient 21% above its converged value.**
-Across the sweep, drag came out 18–23% high. Nothing in the logs looked wrong. A sweep script would have
+Across the sweep, drag came out 18–23% above NASA's reference values. Nothing in the logs looked wrong. A sweep script would have
 written those numbers straight into a results table, and they would have gone into a report.
+
+![Residual vs drag convergence for NACA 0012 in SU2: the residual drops below 1e-9 at iteration 147 while drag is still 21% above its converged value](docs/images/convergence.png)
+
+*SU2 8.6.0, SA model, NACA 0012 at 0°, NASA TMR 449×129 grid, 4 OpenMP threads (as in the example). With a different thread count the crossing moves by a few iterations; see [VALIDATION.md](VALIDATION.md).*
 
 simplan catches this with a **drift check**. You declare an output as how much a quantity still moved over
 its last N iterations, and put a limit on it:
@@ -49,6 +53,13 @@ A case that stops early with drag still drifting is marked **failed**, not succe
 "done" set, shown as `retry` in the next `simplan plan`, and flagged in `results.csv`. In the NACA example it
 turned a silent 21% error into a red line. The full story, with numbers, is in [VALIDATION.md](VALIDATION.md).
 
+**Isn't this what a Cauchy criterion is for?** Yes. SU2 can stop on force convergence itself (for example
+`CONV_FIELD= DRAG` with `CONV_CAUCHY_EPS`), and if every case in a campaign is set up that way, the solver
+will not stop early. The drift check is the same idea applied from the outside: it reads each case's
+history after the run, works the same way for any solver that writes one, and turns a miss into a
+recorded failure that the next `apply` retries. It is a safety net for campaigns, not a new convergence
+criterion.
+
 The rest is the bookkeeping that sweeps usually get wrong:
 
 - `plan` shows exactly which cases will run and why (new point, changed config, changed mesh, a different solver build, failed last time) before you spend compute.
@@ -57,7 +68,7 @@ The rest is the bookkeeping that sweeps usually get wrong:
 
 ## 5-minute quickstart
 
-You need Python 3.9+ and SU2 (tested with SU2 8.6.0).
+You need Python 3.10+ and SU2 (tested with SU2 8.6.0).
 
 1. **Install SU2.** Download the build for your OS from
    [su2code.github.io/download](https://su2code.github.io/download.html) (or the
@@ -209,7 +220,7 @@ are still queued or running, adopts ones that finished meanwhile, and resubmits 
 1. **Put the study on storage the compute nodes can see**, e.g. your project or scratch space, not `/tmp`.
    simplan writes case folders there and the jobs `cd` into them.
 2. **Install simplan on the login node:** `pip install --user git+https://github.com/vaibhav-rau/simplan`
-   (or clone it and `pip install --user -e .`). It only needs Python 3.9+ and PyYAML.
+   (or clone it and `pip install --user -e .`). It only needs Python 3.10+ and PyYAML.
 3. **Make SU2 findable when you run `simplan`.** simplan resolves the solver on the login node and puts its
    absolute path in each job script. Pick one:
    - `module load` the SU2 module, if your site has one, **before** running simplan, *and* list the same module under `modules:` so the job loads its libraries; or

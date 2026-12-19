@@ -2,6 +2,14 @@
 
 What changed, and what testing found along the way. Dates match the commit history.
 
+## 2026-12-19
+- Continuous integration: the test suite, including real SU2 runs, runs on every push on Python 3.10
+  and 3.15. The minimum Python is now 3.10 (3.9 reached end of life in October 2025).
+- Re-ran the convergence case from scratch: with 4 OpenMP threads the residual still crosses 1e-9 at
+  iteration 147 with drag 21% high, as documented; with 2 threads it crosses at 150 with drag 16% high.
+  Added to VALIDATION.md, with the chart in the README.
+- README: how the drift check relates to a solver's own Cauchy convergence criterion.
+
 ## 0.1.0 (2026-12-17): first public release
 
 ### 2026-12-16: verified on a real SLURM cluster

@@ -9,7 +9,7 @@ description = "Declare a simulation study in YAML; plan it, apply it in parallel
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = ["pyyaml>=5.4"]
 classifiers = [
   "Programming Language :: Python :: 3",
