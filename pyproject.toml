@@ -4,15 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "simplan"
-version = "0.1.0"
+version = "0.2.0"
 description = "Declare a simulation study in YAML; plan it, apply it in parallel, keep it reproducible."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["pyyaml>=5.4"]
+keywords = ["cfd", "su2", "slurm", "hpc", "simulation", "aerospace", "parameter-sweep", "reproducibility"]
 classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
   "Topic :: Scientific/Engineering :: Physics",
 ]
 

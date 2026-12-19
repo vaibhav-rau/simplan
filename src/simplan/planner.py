@@ -222,9 +222,10 @@ def estimate(plan: Plan, state: State) -> str:
     if not times:
         return "Estimate: none yet (no finished runs to learn from)."
     med = statistics.median(times)
-    conc = plan.study.backend["concurrency"]
-    wall = med * -(-n // conc)
     threads = plan.study.solver["threads"]
+    from simplan.runner import fit_to_cores   # same cap apply uses, so the estimate matches the run
+    conc = fit_to_cores(plan.study.backend["concurrency"], threads, plan.study.backend["kind"])[0]
+    wall = med * -(-n // conc)
     core_h = med * n * threads / 3600
     return (f"Estimate: ~{_dur(wall)} wall at concurrency {conc} "
             f"(median {_dur(med)} per case from {len(times)} earlier runs; ~{core_h:.2f} core-hours).")

@@ -10,18 +10,10 @@ results table, and picks up where it stopped after a crash.
 
 Scope: **SU2 only**, on your own machine or on a **SLURM cluster** (tested on a real single-node SLURM 23.11, not yet on a production cluster; see below). OpenFOAM and an OpenMDAO bridge come next.
 
-```
-$ simplan plan
-Study: naca0012-aoa-sweep  (4 cases, design full_factorial)
+![simplan quickstart: init, plan, apply four real SU2 cases, show the results table, then re-plan after adding an angle and after editing case.cfg](https://raw.githubusercontent.com/vaibhav-rau/simplan/main/docs/images/demo.gif)
 
-  = done     69fc2654b4c1  aoa=0
-  = done     6ed582c5a5d9  aoa=5
-  ~ rerun    e763382999c5  aoa=10   (case.cfg changed)
-  + create   0d1b0e7a9f21  aoa=20
-
-Plan: 1 to create, 1 to rerun, 0 to retry, 0 to resume, 2 unchanged.
-Estimate: ~20 s wall at concurrency 2 (median 9 s per case from 4 earlier runs; ~0.01 core-hours).
-```
+*A real recording of the quickstart below (SU2 8.6.0, 2-core machine; the 7-minute apply is sped up). Adding
+α = 20° plans one new case; editing `case.cfg` reruns every case, and the plan says why.*
 
 ## Why simplan
 
@@ -34,7 +26,7 @@ common stopping rule: stop when the density residual drops below 1e-9. At 0° an
 Across the sweep, drag came out 18–23% above NASA's reference values. Nothing in the logs looked wrong. A sweep script would have
 written those numbers straight into a results table, and they would have gone into a report.
 
-![Residual vs drag convergence for NACA 0012 in SU2: the residual drops below 1e-9 at iteration 147 while drag is still 21% above its converged value](docs/images/convergence.png)
+![Residual vs drag convergence for NACA 0012 in SU2: the residual drops below 1e-9 at iteration 147 while drag is still 21% above its converged value](https://raw.githubusercontent.com/vaibhav-rau/simplan/main/docs/images/convergence.png)
 
 *SU2 8.6.0, SA model, NACA 0012 at 0°, NASA TMR 449×129 grid, 4 OpenMP threads (as in the example). With a different thread count the crossing moves by a few iterations; see [VALIDATION.md](VALIDATION.md).*
 
@@ -91,13 +83,14 @@ You need Python 3.10+ and SU2 (tested with SU2 8.6.0).
    simplan plan
    simplan apply          # asks to confirm; --yes to skip
    ```
-   Each case runs 2000 SU2 iterations; the whole sweep takes about 3 to 6 minutes on a 4-core machine.
+   Each case runs 2000 SU2 iterations; the whole sweep takes about 3 to 6 minutes on a 4-core machine
+   (about 20 on 2 cores: simplan runs fewer cases at once when the machine has fewer cores).
 5. **Look at the results**:
    ```bash
    simplan show           # table; --format csv|json
    ```
    `results.csv` has one row per case: parameters, outputs, status, runtime.
-6. **Change something and re-plan.** Edit `study.yaml` to `aoa: [0, 5, 10, 15, 20]`, or edit
+6. **Change something and re-plan.** In `study.yaml`, change `aoa: {range: [0, 15], step: 5}` to `{range: [0, 20], step: 5}`, or edit
    `case/case.cfg`, then run `simplan plan`. Only the affected cases are marked to run, and the plan says why.
 
 > The example uses the coarse 225×65 grid so it's fast. Lift is within a few percent of NASA's reference,

@@ -77,6 +77,26 @@ def _build_mesh(study, mesh: dict, out) -> Path:
     return target
 
 
+def fit_to_cores(conc: int, threads: int, kind: str, cpus: int | None = None) -> tuple[int, str]:
+    """On the local backend, run no more cases at once than the machine has cores for.
+
+    concurrency x threads above the core count makes every case share cores: each one runs
+    several times slower, and a case can hit its timeout and be marked failed. SLURM gives
+    each case its own cores, so this applies only to local runs.
+    """
+    if kind != "local":
+        return conc, ""
+    cpus = cpus or os.cpu_count() or 1
+    if conc * threads <= cpus:
+        return conc, ""
+    fitted = max(1, cpus // threads)
+    if fitted == conc:
+        return conc, ""
+    return fitted, (f"Note: {conc} cases x {threads} threads needs {conc * threads} cores, but this machine has "
+                    f"{cpus}. Running {fitted} at a time so cases don't slow each other down "
+                    f"(set backend.concurrency to choose).")
+
+
 def apply(study, assume_yes: bool = False, concurrency: int | None = None,
           out=_say, confirm=input) -> int:
     with ApplyLock(study.state_dir):
@@ -110,6 +130,9 @@ def apply(study, assume_yes: bool = False, concurrency: int | None = None,
         backend = make_backend(study)
         state.snapshot("before-apply")
         conc = concurrency or study.backend["concurrency"]
+        conc, note = fit_to_cores(conc, study.solver.get("threads", 1), backend.kind)
+        if note:
+            out(note)
         lock = threading.Lock()
         active = {}          # case_id -> backend handle
         abort = threading.Event()

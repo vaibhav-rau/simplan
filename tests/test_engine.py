@@ -163,3 +163,13 @@ def test_drift_window_longer_than_history_is_an_error_not_a_number(tmp_path):
     values, errs = extract(outs, d, "history.csv", "solver.log")
     cd = lambda i: 0.01 + 1.0 / (i + 1)
     assert not errs and abs(values["CD_drift"] - abs(cd(399) - cd(299)) / cd(399)) < 1e-12
+
+
+def test_local_concurrency_fits_the_cores():
+    """2 cases x 2 threads on a 2-core machine would make each case run ~2x slower and time out."""
+    from simplan.runner import fit_to_cores
+    assert fit_to_cores(2, 2, "local", cpus=2)[0] == 1
+    assert "needs 4 cores" in fit_to_cores(2, 2, "local", cpus=2)[1]
+    assert fit_to_cores(2, 2, "local", cpus=8) == (2, "")
+    assert fit_to_cores(4, 8, "local", cpus=4)[0] == 1      # threads alone exceed the cores: one at a time
+    assert fit_to_cores(4, 1, "slurm", cpus=1) == (4, "")    # SLURM gives each job its own cores
