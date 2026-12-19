@@ -276,6 +276,28 @@ Not tested yet:
 - **Job arrays.** Each case is its own job. Fine for tens to a few hundred cases. A very large sweep may hit your site's per-user job limit; keep `concurrency` under it.
 - **Running the SLURM backend from Windows.** The backend runs SLURM commands on the machine where `simplan` runs, which is a Linux login node in practice.
 
+## How this compares to workflow tools
+
+General workflow and data tools already do parts of this, and do them well. If you use one, you may not need simplan.
+
+- **Snakemake** (and similar DAG engines) reruns a step when its inputs, parameters, code or software
+  environment change, and runs on SLURM. It is more general than simplan: any pipeline, any tools.
+- **signac** gives each parameter combination a directory named by a hash of its parameters, which is
+  the same idea as simplan's case IDs, and has a workflow layer for HPC.
+- **AiiDA** records full provenance graphs for simulation codes and is built for high-throughput work.
+
+What simplan adds is narrower and specific to CFD campaigns:
+
+- One declarative study file for a sweep (parameters, design of experiments, mesh, outputs, checks),
+  with no workflow code to write.
+- A plan that explains each case in CFD terms before anything runs: new point, changed config, changed
+  mesh, a different solver build, failed or interrupted last time.
+- Solver-aware output extraction, and convergence checks (`drift`, `band`) that mark a case **failed**
+  instead of done, so a case that stopped early can't land in the results table.
+
+If your group already runs everything through Snakemake or signac, the drift and band checks are the part
+worth borrowing; they are a few lines of Python in `src/simplan/extract.py`.
+
 ## Validation: NACA 0012 vs NASA TMR
 
 `examples/naca0012_tmr/` runs the NASA Turbulence Modeling Resource 2D NACA 0012 validation case
