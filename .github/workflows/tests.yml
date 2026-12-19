@@ -1,0 +1,28 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install SU2 8.6.0 (official Linux OpenMP build)
+        run: |
+          curl -sSL -o su2.zip https://github.com/su2code/SU2/releases/download/v8.6.0/SU2_v8.6.0_linux64-omp.zip
+          mkdir -p "$HOME/su2" && unzip -q su2.zip -d "$HOME/su2"
+          echo "SIMPLAN_SU2_CFD=$HOME/su2/bin/SU2_CFD" >> "$GITHUB_ENV"
+      - name: Install simplan
+        run: pip install -e ".[test]"
+      - name: Engine, design and SLURM tests (mock SLURM) plus SU2 acceptance tests
+        run: pytest -m "not slow" -q

@@ -1,5 +1,7 @@
 # simplan
 
+[![tests](https://github.com/vaibhav-rau/simplan/actions/workflows/tests.yml/badge.svg)](https://github.com/vaibhav-rau/simplan/actions/workflows/tests.yml)
+
 **Terraform-style plan/apply for simulation studies.** Declare a study in one YAML file
 (template case, parameters, design of experiments, mesh, outputs). `simplan plan` shows
 which cases are new, changed, failed or already done, and why, before you spend any compute.

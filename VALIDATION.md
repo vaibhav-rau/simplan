@@ -33,6 +33,10 @@ CFL3D 897×257 SA values in brackets.
    That was a case-setup bug, not grid error. Fix: a deep residual target (1e-12, normally not reached, so runs
    end at ITER), plus a new simplan feature, the `at: drift` output with a check, which fails any case whose drag
    still moves more than 0.5% over the last 500 iterations.
+   Re-checked 2026-12-19: with the 4 OpenMP threads the example uses, the residual crosses 1e-9 at
+   iteration 147 with CD = 0.01009 (+21% vs. the converged 0.008334). With 2 threads the solver takes a
+   slightly different path (floating-point sums in a different order) and crosses at iteration 150 with
+   drag +16%. The exact numbers depend on the thread count; the conclusion does not.
 
 2. **Iterative convergence study (449×129, 4000 iterations, residual target 1e-12):**
 
