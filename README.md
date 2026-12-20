@@ -1,6 +1,6 @@
 # simplan
 
-[![tests](https://github.com/vaibhav-rau/simplan/actions/workflows/tests.yml/badge.svg)](https://github.com/vaibhav-rau/simplan/actions/workflows/tests.yml)
+[![tests](https://github.com/vaibhav-rau/simplan/actions/workflows/tests.yml/badge.svg)](https://github.com/vaibhav-rau/simplan/actions/workflows/tests.yml) [![PyPI](https://img.shields.io/pypi/v/simplan)](https://pypi.org/project/simplan/)
 
 **Terraform-style plan/apply for simulation studies.** Declare a study in one YAML file
 (template case, parameters, design of experiments, mesh, outputs). `simplan plan` shows
@@ -70,10 +70,11 @@ You need Python 3.10+ and SU2 (tested with SU2 8.6.0).
    export SIMPLAN_SU2_CFD=/path/to/SU2/bin/SU2_CFD        # macOS / Linux
    setx SIMPLAN_SU2_CFD C:\path\to\SU2\bin\SU2_CFD.exe     # Windows (new terminal after)
    ```
-2. **Install simplan** from this folder:
+2. **Install simplan:**
    ```bash
-   pip install -e .            # add [parquet] for results.parquet as well as results.csv
+   pip install simplan         # add [parquet] for results.parquet as well as results.csv
    ```
+   (Or `pip install -e .` from a clone of this repo to work on simplan itself.)
 3. **Create the example study** (NACA 0012, SA RANS, α = 0, 5, 10, 15°):
    ```bash
    simplan init naca && cd naca
